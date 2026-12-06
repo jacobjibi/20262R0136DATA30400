@@ -13,6 +13,7 @@ NOTEBOOKS=(
   02_lexical_retrieval.ipynb
   03_training_reviews.ipynb
   04_dense_zero_shot.ipynb
+  05_finetune_biencoder.ipynb   # needs a CUDA GPU (see README: SageMaker)
 )
 
 for nb in "${NOTEBOOKS[@]}"; do
