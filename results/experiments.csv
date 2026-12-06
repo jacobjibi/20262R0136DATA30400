@@ -22,3 +22,9 @@ timestamp,exp_id,description,val_R@10,val_MRR@10,val_R@100,val_R@200,val_R@10_ex
 2026-12-06 17:38,B3-avg,"BERT mean pooling, average of the 5 review vectors",0.0195,0.0049,0.0880,0.1295,,,,,
 2026-12-06 17:38,B3-max,"BERT mean pooling, max over the 5 single reviews",0.0300,0.0121,0.1025,0.1425,,,0.02568,,Kaggle file B-dense (best dense variant)
 2026-12-06 17:38,E1-hybrid,"z(BM25 A3-best) + 0.0 x z(BERT mean, joined)",0.5585,0.3375,0.8585,0.9135,,,,,
+2026-12-06 10:15,C1-pointwise,"bi-encoder bert-base, point-wise BCE, in-batch negatives, 2 epochs, batch 64",0.4315,0.2149,0.8190,0.9055,,,,,
+2026-12-06 10:27,C2-pairwise,"bi-encoder bert-base, pair-wise BPR, in-batch negatives, 2 epochs, batch 64",0.4250,0.2138,0.8080,0.9030,,,,,
+2026-12-06 10:38,C3-listwise,"bi-encoder bert-base, list-wise softmax CE (InfoNCE), in-batch negatives, 2 epochs, batch 64",0.4985,0.2595,0.8655,0.9325,,,,,
+2026-12-06 10:58,C4-hardneg,"bi-encoder bert-base, list-wise + 1 BM25 hard negative per query, in-batch negatives, 2 epochs, batch 64",0.4875,0.2674,0.8610,0.9340,,,,,
+2026-12-06 11:17,C5-augment,"bi-encoder bert-base, C4 + random review subsets (2-5, shuffled), in-batch negatives, 2 epochs, batch 64",0.4995,0.2676,0.8615,0.9355,,,,,
+2026-12-06 11:20,E1-ft-hybrid,z(BM25 A3-best) + 3.0 x z(fine-tuned bi-encoder C5-augment),0.6475,0.3995,0.9300,0.9635,,,,,
