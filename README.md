@@ -48,13 +48,15 @@ device automatically. Approximate run times on the L4: notebook 05 about 1.5 h, 
    pip install -r requirements.txt
    python -m ipykernel install --user --name bda --display-name "BDA project"
    ```
-4. **Run the GPU notebooks** in the background (they keep running if the browser tab is closed;
-   progress in the log file). Notebook 07 needs the output of 06, so they run one after the other:
+4. **Run the GPU notebooks** in the background with `sagemaker_run.sh`: they run one after the
+   other (07 needs the output of 06), keep running when the browser tab is closed, and the instance
+   is stopped automatically at the end (files in `~/SageMaker` are kept; `STOP_INSTANCE=0` keeps it
+   running):
    ```bash
-   nohup sh -c 'for nb in 05_finetune_biencoder.ipynb 06_biencoder_scaled.ipynb 07_cross_encoder_rerank.ipynb; do
-     jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 \
-       --ExecutePreprocessor.kernel_name=bda "$nb" || exit 1; done' > gpu.log 2>&1 &
-   tail -f gpu.log           # Ctrl+C stops watching, not the run
+   source activate pytorch
+   nohup bash sagemaker_run.sh 05_finetune_biencoder.ipynb 06_biencoder_scaled.ipynb \
+     07_cross_encoder_rerank.ipynb > gpu.log 2>&1 &
+   grep "===" gpu.log        # start / done / FAILED with timestamps
    ```
 5. **Bring the results back:** commit the executed notebooks and the experiment log, and download
    the generated files (Kaggle submissions, embeddings, candidate lists) as one zip from the file
