@@ -40,8 +40,8 @@ T4 16 GB) and the conda PyTorch environment. All code detects the device automat
    ```
 2. **Data:** upload `catalog.json`, `train_gold.json`, `test_queries.json` and
    `category_taxonomy.txt` into `data/` with the JupyterLab file browser (upload button).
-3. **Packages** (inside the PyTorch environment; on notebook instances:
-   `source activate pytorch_p310` first, the name may differ, see `conda env list`):
+3. **Packages** (inside the PyTorch environment; on notebook instances with the `conda_pytorch`
+   kernel: `source activate pytorch` first, see `conda env list`):
    ```bash
    pip install -r requirements.txt
    python -m ipykernel install --user --name bda --display-name "BDA project"

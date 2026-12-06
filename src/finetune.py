@@ -140,7 +140,9 @@ def train(model, dataset, collator, kind, device, epochs=2, batch_size=64, lr=2e
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     sched = get_linear_schedule_with_warmup(opt, int(warmup * total), total)
     dtype = amp_dtype(device)
-    scaler = torch.amp.GradScaler("cuda") if dtype == torch.float16 else None
+    scaler = None
+    if dtype == torch.float16:  # fp16 needs loss scaling (bf16 does not)
+        scaler = torch.amp.GradScaler("cuda") if hasattr(torch.amp, "GradScaler") else torch.cuda.amp.GradScaler()
     model.train()
     losses = []
     for epoch in range(epochs):

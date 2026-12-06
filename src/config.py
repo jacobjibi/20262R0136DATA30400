@@ -12,7 +12,7 @@ CATALOG_PATH = DATA_DIR / "catalog.json"
 TRAIN_PATH = DATA_DIR / "train_gold.json"
 TEST_PATH = DATA_DIR / "test_queries.json"
 TAXONOMY_PATH = DATA_DIR / "category_taxonomy.txt"
-SPLIT_PATH = ARTIFACT_DIR / "splits.json"
+SPLIT_PATH = RESULTS_DIR / "splits.json"  # committed, so every machine uses the same split
 EXPERIMENT_LOG = RESULTS_DIR / "experiments.csv"
 
 STUDENT_ID = os.environ.get("STUDENT_ID", "2026952126")  # Kaggle file must be <studentID>_final.csv
