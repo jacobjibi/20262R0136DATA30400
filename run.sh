@@ -11,6 +11,7 @@ done
 NOTEBOOKS=(
   01_data_and_validation.ipynb
   02_lexical_retrieval.ipynb
+  03_training_reviews.ipynb
 )
 
 for nb in "${NOTEBOOKS[@]}"; do

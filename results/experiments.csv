@@ -12,3 +12,8 @@ timestamp,exp_id,description,val_R@10,val_MRR@10,val_R@100,val_R@200,val_R@10_ex
 2026-12-06 14:08,A3c-qbin,"BM25 default, binary query-term weights",0.3585,0.1988,0.6645,0.7435,0.4245,0.7955,,,
 2026-12-06 14:08,A3c-qlog,"BM25 default, log query-term weights (1+log qtf)",0.4240,0.2376,0.7510,0.8215,0.5085,0.8695,,,
 2026-12-06 14:13,A3-best,"BM25 tuned: {'qtf': 'log', 'title_repeat': 3, 'k1': 8.0, 'b': 1.0}",0.5585,0.3375,0.8585,0.9135,0.6360,0.9475,0.57447,0.31795,Kaggle 2026-12-06: excluding training products hurts -> F1 rejected
+2026-12-06 17:00,F4-sim-base,[sim] A3-best metadata BM25 only,0.4640,0.2716,0.7850,0.8515,,,,,sim R@10 known=0.4660 unknown=0.4620
+2026-12-06 17:00,F4a-expand,"[sim] document expansion with known reviews, BM25 {'k1': 5.0, 'b': 1.0}",0.5045,0.3067,0.8055,0.8620,,,0.64870,,sim R@10 known=0.5950 unknown=0.4140; best so far (Kaggle +7.4 over A3-best)
+2026-12-06 17:00,F4b-hybrid,"[sim] z(meta BM25) + 0.75 x max(0, z(review BM25 {'k1': 2.0, 'b': 1.0}) - 5.0)",0.4980,0.2895,0.7985,0.8610,,,0.63339,,sim R@10 known=0.5700 unknown=0.4260
+2026-12-06 17:00,F4b+F5,[sim] F4b + prior beta=0.0,0.4980,0.2895,0.7985,0.8610,,,,,"sim R@10 known=0.5700 unknown=0.4260; best beta=0 -> identical to F4b, no Kaggle file"
+2026-12-06 17:05,F4b-hybrid-2lam,"F4b with lambda=1.5 (2x the simulation optimum), test only",,,,,,,0.62030,,Kaggle check: more weight on the reviews is worse

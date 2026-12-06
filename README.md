@@ -28,6 +28,7 @@ bash run.sh
 |---|---|
 | `01_data_and_validation.ipynb` | data checks, text cleaning, stratified 2k validation split |
 | `02_lexical_retrieval.ipynb` | TF-IDF and BM25 retrieval, ablations, k1/b grid (A1–A3) |
+| `03_training_reviews.ipynb` | training reviews as extra product evidence: document expansion, review index, prior (F4, F5) |
 | `src/` | shared helper code imported by the notebooks (data, metrics, retrievers, submission writer) |
 | `results/experiments.csv` | every experiment: validation metrics + Kaggle public score |
 | `submissions/<exp>/` | generated Kaggle files (`2026952126_final.csv`) |
