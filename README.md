@@ -20,13 +20,15 @@ bash run.sh
 ```
 
 `run.sh` executes all notebooks in order with `jupyter nbconvert --execute`. Seeds are fixed to 42
-(`random`, `numpy`, `torch`, `torch.cuda`) at the top of every notebook. Notebook 05 (fine-tuning)
-needs a CUDA GPU; all other notebooks also run on a laptop (CPU or Apple MPS).
+(`random`, `numpy`, `torch`, `torch.cuda`) at the top of every notebook. Notebooks 05–07
+(fine-tuning, reranker) need a CUDA GPU; all other notebooks also run on a laptop (CPU or Apple MPS).
 
 ## Running on AWS SageMaker (GPU notebooks)
 
-Tested setup: a SageMaker JupyterLab with a GPU (`ml.g5.xlarge`, A10G 24 GB, or `ml.g4dn.xlarge`,
-T4 16 GB) and the conda PyTorch environment. All code detects the device automatically.
+Tested setup: a SageMaker notebook instance with an NVIDIA L4 (24 GB, `ml.g6.xlarge`) and the
+`conda_pytorch` environment (an A10G `ml.g5.xlarge` works the same way). All code detects the
+device automatically. Approximate run times on the L4: notebook 05 about 1.5 h, 06 about 2 h,
+07 about 1.5 h.
 
 1. **Clone** (in a JupyterLab terminal). The repository is private until the deadline, so use a
    GitHub token as the password (github.com/settings/tokens, fine-grained, access to this
@@ -46,22 +48,24 @@ T4 16 GB) and the conda PyTorch environment. All code detects the device automat
    pip install -r requirements.txt
    python -m ipykernel install --user --name bda --display-name "BDA project"
    ```
-4. **Run a notebook** in the background (keeps running if the browser tab is closed; progress in
-   the log file):
+4. **Run the GPU notebooks** in the background (they keep running if the browser tab is closed;
+   progress in the log file). Notebook 07 needs the output of 06, so they run one after the other:
    ```bash
-   nohup jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 \
-     --ExecutePreprocessor.kernel_name=bda 05_finetune_biencoder.ipynb > nb05.log 2>&1 &
-   tail -f nb05.log          # Ctrl+C stops watching, not the run
+   nohup sh -c 'for nb in 05_finetune_biencoder.ipynb 06_biencoder_scaled.ipynb 07_cross_encoder_rerank.ipynb; do
+     jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 \
+       --ExecutePreprocessor.kernel_name=bda "$nb" || exit 1; done' > gpu.log 2>&1 &
+   tail -f gpu.log           # Ctrl+C stops watching, not the run
    ```
-5. **Bring the results back:** commit the executed notebook and the experiment log, and download
-   the generated files (Kaggle submissions, fine-tuned embeddings) as one zip from the file browser:
+5. **Bring the results back:** commit the executed notebooks and the experiment log, and download
+   the generated files (Kaggle submissions, embeddings, candidate lists) as one zip from the file
+   browser:
    ```bash
-   git add 05_finetune_biencoder.ipynb results/experiments.csv
-   git commit -m "Notebook 05: executed on SageMaker" && git push
-   zip -r nb05_outputs.zip submissions/C-best submissions/E1-ft-hybrid artifacts/emb/ft_*.npz
+   git add 0[5-7]_*.ipynb results/experiments.csv
+   git commit -m "Notebooks 05-07: executed on SageMaker" && git push
+   zip -r gpu_outputs.zip submissions artifacts/emb/ft* artifacts/runs/stage1_* artifacts/runs/ce_*
    ```
-   The trained model (`artifacts/models/biencoder_best.pt`, 440 MB) stays on SageMaker; it is too
-   large for GitHub and will be linked from this README (Google Drive) for the final submission.
+   The trained models (`artifacts/models/*.pt`, 440 MB each) stay on SageMaker; they are too large
+   for GitHub and will be linked from this README (Google Drive) for the final submission.
 
 ## Structure
 
@@ -72,6 +76,8 @@ T4 16 GB) and the conda PyTorch environment. All code detects the device automat
 | `03_training_reviews.ipynb` | training reviews as extra product evidence: document expansion, review index, prior (F4, F5) |
 | `04_dense_zero_shot.ipynb` | dense retrieval with pretrained BERT (no fine-tuning): pooling, query construction, BM25 hybrid (B1–B3, E1) |
 | `05_finetune_biencoder.ipynb` | **GPU:** bi-encoder fine-tuned with point-wise / pair-wise / list-wise learning-to-rank losses, BM25 hard negatives, augmentation (C1–C5), hybrid with BM25 |
+| `06_biencoder_scaled.ipynb` | **GPU:** list-wise bi-encoder with larger batch, longer inputs and more epochs (C6), plus a review-to-review task for comparing test reviews with known training reviews (C7); hybrid with BM25; stage-1 candidates for 07 |
+| `07_cross_encoder_rerank.ipynb` | **GPU:** BERT cross-encoder (reviews and product read together) reranks the stage-1 top-K (E3) |
 | `src/` | shared helper code imported by the notebooks (data, metrics, retrievers, submission writer) |
 | `results/experiments.csv` | every experiment: validation metrics + Kaggle public score |
 | `submissions/<exp>/` | generated Kaggle files (`2026952126_final.csv`) |

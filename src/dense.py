@@ -114,15 +114,31 @@ def zscore(s: np.ndarray) -> np.ndarray:
     return (s - s.mean(axis=1, keepdims=True)) / (s.std(axis=1, keepdims=True) + 1e-9)
 
 
+def known_bonus_scores(Q: np.ndarray, D: np.ndarray, K: np.ndarray | None = None,
+                       known_rows: np.ndarray | None = None, gamma: float = 0.0) -> np.ndarray:
+    """cos(q, d) + gamma * cos(q, k_d) for the products with known training reviews.
+
+    k_d is the embedding of product d's known training reviews (row j of K belongs to
+    catalog row known_rows[j]); dense counterpart of F4 (notebook 06).
+    """
+    s = normalize(Q) @ normalize(D).T
+    if gamma and K is not None:
+        s[:, known_rows] += gamma * (normalize(Q) @ normalize(K).T)
+    return s
+
+
 def hybrid_search(bm25_index, query_texts: list[str], Q: np.ndarray, D: np.ndarray, w: float,
-                  k: int = CAND_K, chunk: int = 256):
-    """E1: z(BM25) + w * z(cosine), computed in chunks of queries."""
-    Dn = normalize(D).T
+                  k: int = CAND_K, chunk: int = 256, K: np.ndarray | None = None,
+                  known_rows: np.ndarray | None = None, gamma: float = 0.0):
+    """E1: z(BM25) + w * z(cosine), computed in chunks of queries.
+
+    With K / known_rows / gamma the dense score includes the known-review bonus
+    (see ``known_bonus_scores``)."""
     out_i, out_s = [], []
     for i in tqdm(range(0, len(query_texts), chunk), desc="hybrid", mininterval=30):
         s = zscore(bm25_index.score(query_texts[i:i + chunk]).astype(np.float32))
         if w:
-            s += w * zscore(normalize(Q[i:i + chunk]) @ Dn)
+            s += w * zscore(known_bonus_scores(Q[i:i + chunk], D, K, known_rows, gamma))
         idx, sc = topk(s, k)
         out_i.append(idx)
         out_s.append(sc)

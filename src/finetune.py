@@ -11,6 +11,12 @@ loss families of the Search-2 lecture are compared on the *same* candidates
 
 C4 adds one BM25 hard negative per query, C5 adds review-subset augmentation.
 Used by 05_finetune_biencoder.ipynb (run on a GPU).
+
+Notebook 06 (C6, C7) adds a symmetric list-wise loss (products also have to find
+their query among the batch queries) and a second, review-to-review task: the five
+reviews of a training query are split into two disjoint parts that have to find each
+other. This trains the encoder for the dense version of F4 (test reviews compared
+with the known training reviews of a product).
 """
 import numpy as np
 import torch
@@ -46,17 +52,24 @@ class BiEncoder(nn.Module):
 
 
 # ------------------------------------------------------------------ losses
-def ltr_loss(kind: str, q: torch.Tensor, docs: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
+def ltr_loss(kind: str, q: torch.Tensor, docs: torch.Tensor, bias: torch.Tensor | None = None,
+             symmetric: bool = False) -> torch.Tensor:
     """q: (B, H) queries; docs: (M, H) candidates, docs[i] is the positive of q[i].
 
     All other candidates (other queries' positives, hard negatives) are negatives.
+    ``symmetric`` (list-wise only): average with the reverse direction, where each
+    positive product has to rank its own query first among the B queries.
     """
     s = SCALE * q @ docs.T                                   # (B, M)
     B, M = s.shape
     pos_mask = torch.zeros_like(s, dtype=torch.bool)
     pos_mask[torch.arange(B), torch.arange(B)] = True
     if kind == "listwise":
-        return F.cross_entropy(s, torch.arange(B, device=s.device))
+        labels = torch.arange(B, device=s.device)
+        loss = F.cross_entropy(s, labels)
+        if symmetric:
+            loss = (loss + F.cross_entropy(s[:, :B].T, labels)) / 2
+        return loss
     if kind == "pointwise":
         logits = s + bias
         loss = F.binary_cross_entropy_with_logits(logits, pos_mask.float(), reduction="none")
@@ -109,17 +122,35 @@ class PairDataset(Dataset):
         return " ".join(revs), int(self.gold[i]), neg
 
 
+class ReviewSplitDataset(PairDataset):
+    """PairDataset plus a review-to-review pair per query (C7): the five reviews are
+    split at random into two disjoint parts (2 + 3 reviews), as in the validation
+    simulation of the test situation (notebook 03)."""
+
+    def __getitem__(self, i):
+        q, pos, neg = super().__getitem__(i)
+        revs = self.reviews[i]
+        perm = self.rng.permutation(len(revs))
+        a = " ".join(revs[j] for j in sorted(perm[:2]))
+        b = " ".join(revs[j] for j in sorted(perm[2:]))
+        return q, pos, neg, a, b
+
+
 class Collator:
-    def __init__(self, tok, doc_texts, max_q=384, max_d=256):
+    def __init__(self, tok, doc_texts, max_q=384, max_d=256, max_r=None):
         self.tok, self.docs, self.max_q, self.max_d = tok, doc_texts, max_q, max_d
+        self.max_r = max_r or max_q  # review-to-review texts (2 or 3 reviews)
+
+    def _tok(self, texts, max_length):
+        return self.tok(list(texts), truncation=True, max_length=max_length, padding=True, return_tensors="pt")
 
     def __call__(self, batch):
-        queries, pos, neg = zip(*batch)
+        queries, pos, neg = list(zip(*batch))[:3]
         doc_rows = list(pos) + [n for n in neg if n >= 0]
-        q = self.tok(list(queries), truncation=True, max_length=self.max_q, padding=True, return_tensors="pt")
-        d = self.tok([self.docs[r] for r in doc_rows], truncation=True, max_length=self.max_d,
-                     padding=True, return_tensors="pt")
-        return q, d
+        out = (self._tok(queries, self.max_q), self._tok([self.docs[r] for r in doc_rows], self.max_d))
+        if len(batch[0]) == 5:  # review-to-review pairs (ReviewSplitDataset)
+            out += (self._tok([b[3] for b in batch], self.max_r), self._tok([b[4] for b in batch], self.max_r))
+        return out
 
 
 # ------------------------------------------------------------------ training
@@ -130,8 +161,11 @@ def amp_dtype(device: str):
 
 
 def train(model, dataset, collator, kind, device, epochs=2, batch_size=64, lr=2e-5,
-          warmup=0.1, seed=SEED) -> list[float]:
-    """Train in place; returns the loss of every step."""
+          warmup=0.1, seed=SEED, symmetric=False, rr_weight=1.0) -> list[float]:
+    """Train in place; returns the loss of every step.
+
+    With a ReviewSplitDataset, ``rr_weight`` x the (symmetric list-wise) review-to-review
+    loss is added to the query-product loss."""
     from transformers import get_linear_schedule_with_warmup
 
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, collate_fn=collator,
@@ -146,10 +180,13 @@ def train(model, dataset, collator, kind, device, epochs=2, batch_size=64, lr=2e
     model.train()
     losses = []
     for epoch in range(epochs):
-        for q, d in tqdm(loader, desc=f"{kind} epoch {epoch + 1}/{epochs}", mininterval=60):
-            q, d = q.to(device), d.to(device)
+        for batch in tqdm(loader, desc=f"{kind} epoch {epoch + 1}/{epochs}", mininterval=60):
+            batch = [x.to(device) for x in batch]
             with torch.autocast(device_type="cuda", dtype=dtype, enabled=dtype is not None):
-                loss = ltr_loss(kind, model(**q), model(**d), model.bias)
+                loss = ltr_loss(kind, model(**batch[0]), model(**batch[1]), model.bias, symmetric)
+                if len(batch) == 4:
+                    loss = loss + rr_weight * ltr_loss("listwise", model(**batch[2]), model(**batch[3]),
+                                                       symmetric=True)
             opt.zero_grad(set_to_none=True)
             if scaler:
                 scaler.scale(loss).backward()
