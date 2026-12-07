@@ -51,7 +51,9 @@ device automatically. Approximate run times on the L4: notebook 05 about 1.5 h, 
 4. **Run the GPU notebooks** in the background with `sagemaker_run.sh`: they run one after the
    other (07 needs the output of 06), keep running when the browser tab is closed, and the instance
    is stopped automatically when all of them succeeded (files in `~/SageMaker` are kept;
-   `STOP_INSTANCE=0` keeps it running). If a notebook fails, the instance stays on for debugging:
+   `STOP_INSTANCE=0` keeps it running). If a notebook fails, the instance stays on for debugging.
+   A notebook instance keeps only `~/SageMaker` across stop/start, so the script first reinstalls
+   the requirements and the `bda` kernel when they are missing:
    ```bash
    source activate pytorch
    nohup bash sagemaker_run.sh 05_finetune_biencoder.ipynb 06_biencoder_scaled.ipynb \
