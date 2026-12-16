@@ -32,3 +32,4 @@ timestamp,exp_id,description,val_R@10,val_MRR@10,val_R@100,val_R@200,val_R@10_ex
 2026-12-07 10:36,C7-revrev,"bi-encoder bert-base, C6 + review-to-review task (2 vs. 3 reviews of a query)",0.5450,0.2910,0.8970,0.9550,,,,,"sim hybrid R@10=0.5770 (gamma=0.0, w=2.0)"
 2026-12-07 10:36,E1-ft2-hybrid,z(BM25 A3-best) + 3.0 x z(bi-encoder C6-scaled),0.6280,0.3910,0.9255,0.9640,,,,,
 2026-12-07 10:36,E1-ft2-sim,"[sim] z(BM25 F4a) + 1.5 x z(cos(q,d) + 0.0 cos(q, known reviews)), bi-encoder C6-scaled",0.5775,0.3558,0.8670,0.9210,,,,,sim R@10 known=0.6520 unknown=0.5030
+2026-12-07 12:59,E3-rerank,"cross-encoder bert-base (list-wise, 1+7 stage-1 negatives, 1 epoch) reranks stage-1 top-50, z(stage 1) + 1.0 x z(CE)",0.6825,0.4533,0.9255,,,,,,
