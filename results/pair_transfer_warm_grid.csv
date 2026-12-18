@@ -1,0 +1,2 @@
+model,groups,seconds,strict_top1,pair_win,loss
+E5-warm-single,256,13.033889313,0.6640625,0.8856534361839294,1.290468692779541

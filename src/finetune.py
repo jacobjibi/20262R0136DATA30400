@@ -32,20 +32,37 @@ MODEL_DIR = ARTIFACT_DIR / "models"
 SCALE = 20.0  # cosine similarities are multiplied by 1/temperature (temperature 0.05)
 
 
+def load_backbone(cls, model_name, **kwargs):
+    from transformers import AutoConfig
+    from transformers.utils import logging as hf_logging
+
+    hf_logging.set_verbosity_error()
+    hf_logging.disable_progress_bar()
+    config = AutoConfig.from_pretrained(model_name, **kwargs)
+    if config.model_type == "modernbert":
+        config.reference_compile = False
+    # DeBERTa-v3 is distributed in fp16. Autocast alone does not give AdamW fp32 weights.
+    return cls.from_pretrained(model_name, config=config, torch_dtype=torch.float32)
+
+
+def encoder_output(model, input_ids, attention_mask, token_type_ids):
+    # RoBERTa has only one segment and ModernBERT has no segment embeddings.
+    inputs = dict(input_ids=input_ids, attention_mask=attention_mask)
+    if token_type_ids is not None and getattr(model.config, "type_vocab_size", 0) > 1:
+        inputs["token_type_ids"] = token_type_ids
+    return model(**inputs)
+
+
 class BiEncoder(nn.Module):
     def __init__(self, model_name: str = "bert-base-uncased"):
         super().__init__()
         from transformers import AutoModel
-        from transformers.utils import logging as hf_logging
 
-        hf_logging.set_verbosity_error()
-        hf_logging.disable_progress_bar()
-        self.bert = AutoModel.from_pretrained(model_name)
+        self.bert = load_backbone(AutoModel, model_name)
         self.bias = nn.Parameter(torch.tensor(-10.0))  # offset for the point-wise loss only
 
     def forward(self, input_ids, attention_mask, token_type_ids=None):
-        h = self.bert(input_ids=input_ids, attention_mask=attention_mask,
-                      token_type_ids=token_type_ids).last_hidden_state
+        h = encoder_output(self.bert, input_ids, attention_mask, token_type_ids).last_hidden_state
         m = attention_mask.unsqueeze(-1).to(h.dtype)
         e = (h * m).sum(1) / m.sum(1).clamp(min=1e-6)
         return F.normalize(e.float(), dim=-1)
@@ -146,7 +163,9 @@ class Collator:
 
     def __call__(self, batch):
         queries, pos, neg = list(zip(*batch))[:3]
-        doc_rows = list(pos) + [n for n in neg if n >= 0]
+        # A sampled negative is shared by the batch. Drop collisions before encoding.
+        positives = set(pos)
+        doc_rows = list(pos) + [n for n in neg if n >= 0 and n not in positives]
         out = (self._tok(queries, self.max_q), self._tok([self.docs[r] for r in doc_rows], self.max_d))
         if len(batch[0]) == 5:  # review-to-review pairs (ReviewSplitDataset)
             out += (self._tok([b[3] for b in batch], self.max_r), self._tok([b[4] for b in batch], self.max_r))
@@ -154,14 +173,18 @@ class Collator:
 
 
 # ------------------------------------------------------------------ training
-def amp_dtype(device: str):
+def amp_dtype(device: str, model_type: str = ""):
+    if device == "mps":
+        return torch.bfloat16 if torch.backends.mps.is_macos_or_newer(14, 0) else None
     if device == "cuda":
-        return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-    return None  # MPS / CPU: full precision (only used for the local smoke test)
+        if torch.cuda.is_bf16_supported():
+            return torch.bfloat16
+        return None if model_type.startswith("deberta") else torch.float16
+    return None
 
 
 def train(model, dataset, collator, kind, device, epochs=2, batch_size=64, lr=2e-5,
-          warmup=0.1, seed=SEED, symmetric=False, rr_weight=1.0) -> list[float]:
+          warmup=0.1, seed=SEED, symmetric=False, rr_weight=1.0, epoch_done=None) -> list[float]:
     """Train in place; returns the loss of every step.
 
     With a ReviewSplitDataset, ``rr_weight`` x the (symmetric list-wise) review-to-review
@@ -173,7 +196,7 @@ def train(model, dataset, collator, kind, device, epochs=2, batch_size=64, lr=2e
     total = epochs * len(loader)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     sched = get_linear_schedule_with_warmup(opt, int(warmup * total), total)
-    dtype = amp_dtype(device)
+    dtype = amp_dtype(device, model.bert.config.model_type)
     scaler = None
     if dtype == torch.float16:  # fp16 needs loss scaling (bf16 does not)
         scaler = torch.amp.GradScaler("cuda") if hasattr(torch.amp, "GradScaler") else torch.cuda.amp.GradScaler()
@@ -182,7 +205,7 @@ def train(model, dataset, collator, kind, device, epochs=2, batch_size=64, lr=2e
     for epoch in range(epochs):
         for batch in tqdm(loader, desc=f"{kind} epoch {epoch + 1}/{epochs}", mininterval=60):
             batch = [x.to(device) for x in batch]
-            with torch.autocast(device_type="cuda", dtype=dtype, enabled=dtype is not None):
+            with torch.autocast(device_type=device, dtype=dtype, enabled=dtype is not None):
                 loss = ltr_loss(kind, model(**batch[0]), model(**batch[1]), model.bias, symmetric)
                 if len(batch) == 4:
                     loss = loss + rr_weight * ltr_loss("listwise", model(**batch[2]), model(**batch[3]),
@@ -200,6 +223,8 @@ def train(model, dataset, collator, kind, device, epochs=2, batch_size=64, lr=2e
                 opt.step()
             sched.step()
             losses.append(loss.item())
+        if epoch_done:
+            epoch_done(epoch + 1, losses)
     model.eval()
     return losses
 
@@ -209,11 +234,11 @@ def encode(model, tok, texts, device, max_length=256, batch_size=256, desc="enco
     """L2-normalised embeddings (float16), in input order; batches sorted by length."""
     order = np.argsort([-len(t) for t in texts])
     out = np.zeros((len(texts), model.bert.config.hidden_size), dtype=np.float16)
-    dtype = amp_dtype(device)
+    dtype = amp_dtype(device, model.bert.config.model_type)
     for i in tqdm(range(0, len(texts), batch_size), desc=desc, mininterval=60):
         idx = order[i:i + batch_size]
         b = tok([texts[j] for j in idx], truncation=True, max_length=max_length,
                 padding=True, return_tensors="pt").to(device)
-        with torch.autocast(device_type="cuda", dtype=dtype, enabled=dtype is not None):
+        with torch.autocast(device_type=device, dtype=dtype, enabled=dtype is not None):
             out[idx] = model(**b).cpu().numpy()
     return out

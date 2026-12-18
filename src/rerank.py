@@ -19,23 +19,17 @@ from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
 from .config import SEED
-from .finetune import amp_dtype
+from .finetune import amp_dtype, encoder_output, load_backbone
 
 
 class CrossEncoder(nn.Module):
     def __init__(self, model_name: str = "bert-base-uncased"):
         super().__init__()
         from transformers import AutoModelForSequenceClassification
-        from transformers.utils import logging as hf_logging
-
-        hf_logging.set_verbosity_error()
-        hf_logging.disable_progress_bar()
-        # pretrained BERT + a new linear layer on [CLS] that outputs one relevance score
-        self.model = AutoModelForSequenceClassification.from_pretrained(model_name, num_labels=1)
+        self.model = load_backbone(AutoModelForSequenceClassification, model_name, num_labels=1)
 
     def forward(self, input_ids, attention_mask, token_type_ids=None):
-        return self.model(input_ids=input_ids, attention_mask=attention_mask,
-                          token_type_ids=token_type_ids).logits.squeeze(-1).float()
+        return encoder_output(self.model, input_ids, attention_mask, token_type_ids).logits.squeeze(-1).float()
 
 
 def negative_pools(cand_idx: np.ndarray, gold: np.ndarray, titles: list[str], top: int = 50) -> list[np.ndarray]:
@@ -88,7 +82,7 @@ def train_cross_encoder(model, dataset, collator, device, epochs=1, batch_size=8
     total = epochs * len(loader)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     sched = get_linear_schedule_with_warmup(opt, int(warmup * total), total)
-    dtype = amp_dtype(device)
+    dtype = amp_dtype(device, model.model.config.model_type)
     scaler = None
     if dtype == torch.float16:
         scaler = torch.amp.GradScaler("cuda") if hasattr(torch.amp, "GradScaler") else torch.cuda.amp.GradScaler()
@@ -98,7 +92,7 @@ def train_cross_encoder(model, dataset, collator, device, epochs=1, batch_size=8
     for epoch in range(epochs):
         for b in tqdm(loader, desc=f"cross-encoder epoch {epoch + 1}/{epochs}", mininterval=60):
             b = b.to(device)
-            with torch.autocast(device_type="cuda", dtype=dtype, enabled=dtype is not None):
+            with torch.autocast(device_type=device, dtype=dtype, enabled=dtype is not None):
                 loss = F.cross_entropy(model(**b).view(-1, group), labels)
             opt.zero_grad(set_to_none=True)
             if scaler:
@@ -127,13 +121,13 @@ def score_candidates(model, tok, query_texts, doc_texts, cand: np.ndarray, devic
     di = cand.reshape(-1)
     order = np.argsort([-(len(query_texts[a]) + len(doc_texts[b])) for a, b in zip(qi, di)], kind="stable")
     out = np.zeros(n * k, dtype=np.float32)
-    dtype = amp_dtype(device)
+    dtype = amp_dtype(device, model.model.config.model_type)
     for s in tqdm(range(0, len(order), batch_size), desc=desc, mininterval=60):
         idx = order[s:s + batch_size]
         b = tok([query_texts[qi[j]] for j in idx], [doc_texts[di[j]] for j in idx],
                 truncation="longest_first", max_length=max_length, padding=True,
                 return_tensors="pt").to(device)
-        with torch.autocast(device_type="cuda", dtype=dtype, enabled=dtype is not None):
+        with torch.autocast(device_type=device, dtype=dtype, enabled=dtype is not None):
             out[idx] = model(**b).cpu().numpy()
     return out.reshape(n, k)
 

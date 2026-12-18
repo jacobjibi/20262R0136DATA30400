@@ -18,8 +18,20 @@ recreates the test situation on the validation set. Used by 03_training_reviews.
 import numpy as np
 
 from .config import SEED
-from .data import gold_indices, load_catalog, product_text, review_texts
+from .data import get_instances, gold_indices, load_catalog, product_text, review_texts
 from .lexical import BM25Index
+
+
+def known_records(instances, n_per_product=None, seed=SEED):
+    """Keep the original review fields for time and rating comparisons."""
+    rng = np.random.default_rng(seed)
+    out = {}
+    for r, t in zip(gold_indices(instances), instances):
+        revs = t["reviews"]
+        if n_per_product is not None:
+            revs = [revs[j] for j in sorted(rng.choice(len(revs), n_per_product, replace=False))]
+        out[int(r)] = revs
+    return out
 
 
 def known_reviews(instances, n_per_product: int | None = None, seed: int = SEED) -> dict[int, list[str]]:
@@ -28,15 +40,8 @@ def known_reviews(instances, n_per_product: int | None = None, seed: int = SEED)
     ``n_per_product`` keeps a random subset of the reviews (used in the simulation so
     that every product with known reviews has equally many, as on the test set).
     """
-    rng = np.random.default_rng(seed)
-    rows = gold_indices(instances)
-    out = {}
-    for r, t in zip(rows, instances):
-        revs = review_texts(t)
-        if n_per_product is not None:
-            revs = [revs[j] for j in sorted(rng.choice(len(revs), n_per_product, replace=False))]
-        out[int(r)] = revs
-    return out
+    return {r: review_texts({"reviews": revs})
+            for r, revs in known_records(instances, n_per_product, seed).items()}
 
 
 def simulation_split(instances, n_known: int = 2, frac_known: float = 0.5, seed: int = SEED):
@@ -48,19 +53,37 @@ def simulation_split(instances, n_known: int = 2, frac_known: float = 0.5, seed:
 
     Returns (query_texts, known_dict, has_known_mask).
     """
+    queries, known, mask = simulation_records(instances, n_known, frac_known, seed)
+    return ([" ".join(review_texts(t)) for t in queries],
+            {r: review_texts({"reviews": revs}) for r, revs in known.items()}, mask)
+
+
+def simulation_records(instances, n_known=2, frac_known=0.5, seed=SEED):
+    """Disjoint raw records using notebook 03's exact random draws and order."""
     rng = np.random.default_rng(seed)
     gold = gold_indices(instances)
     mask = np.zeros(len(instances), dtype=bool)
     mask[rng.choice(len(instances), int(frac_known * len(instances)), replace=False)] = True
     queries, known = [], {}
     for i, inst in enumerate(instances):
-        revs = review_texts(inst)
+        revs = inst["reviews"]
         perm = rng.permutation(len(revs))
         held, rest = sorted(perm[:n_known]), sorted(perm[n_known:])
-        queries.append(" ".join(revs[j] for j in rest))
+        queries.append(dict(inst, reviews=[revs[j] for j in rest]))
         if mask[i]:
             known[int(gold[i])] = [revs[j] for j in held]
     return queries, known, mask
+
+
+def evidence(split):
+    """Raw query and product reviews. Standard validation and mining use metadata only."""
+    if split == "sim":
+        queries, held, _ = simulation_records(get_instances("val"))
+        known = known_records(get_instances("train"), 2)
+        assert known.keys().isdisjoint(held)
+        return queries, {**known, **held}
+    known = known_records(get_instances("train_full")) if split == "test" else {}
+    return get_instances(split), known
 
 
 def expanded_product_texts(known: dict[int, list[str]], title_repeat: int = 3) -> list[str]:
