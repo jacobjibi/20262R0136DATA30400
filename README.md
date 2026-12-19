@@ -14,7 +14,7 @@ CPU only. No GPU, no downloads, no model files. It takes under a minute after in
 git clone https://github.com/jacobjibi/20262R0136DATA30400.git
 cd 20262R0136DATA30400
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-final.txt
+pip install -r requirements.txt
 # copy the four competition files into data/:
 #   catalog.json  train_gold.json  test_queries.json  category_taxonomy.txt
 bash run.sh
@@ -39,7 +39,7 @@ The executed notebook, with all outputs, is saved as `artifacts/08_final_pipelin
 
 *Tested on 2026-12-19:*
 - fresh clone of this repository
-- Python 3.11.15, `requirements-final.txt`, macOS CPU
+- Python 3.11.15, `requirements.txt`, macOS CPU
 - `bash run.sh` took 45 s and reproduced all seven digests listed under "Reproduce" below
 
 ## Google Drive packages and deeper checks
@@ -136,7 +136,7 @@ The private leaderboard score remains unknown.
 Use Python 3.11 in a clean environment with the CPU or CUDA build of PyTorch 2.8.
 
 ```bash
-python -m pip install -r requirements-final.txt
+python -m pip install -r requirements.txt
 ```
 
 Place the four provided data files in `data/` (see `data/README.md`) or set `BDA_DATA_DIR`.
@@ -183,13 +183,12 @@ development scores informed model selection. Test uses its own 19,858 competitor
 E6-B9-cap adds ten features from the supervised C9 query adapter. Relative to the
 public BERT ranker it gains 34 hits and loses 25 in standard validation, and gains
 34 and loses 22 in the half-overlap simulation. The changes are small relative to
-their paired standard errors. See `results/e6_b9_vs_e6_bertv2_paired.csv`.
+their paired standard errors.
 
 The original evidence-aware E4 and E5 pair encoders are excluded from the
 production path. Their sampler made the number of attached reviews predictive
 of the label. In a diagnostic on 64 unlabelled queries, adding known reviews
 to the same products reduced the mean logits by 4.41 and 4.59 respectively.
-The aggregate measurements are in `results/legacy_shortcut_grid.csv`.
 The metadata-only cold start stayed near the random-choice loss of 2.485
 through 1,000 updates. Its replacement E5-warm starts from E7, which was
 trained on C8 with 16 products per list. E5-warm scores one product at a
@@ -211,7 +210,7 @@ and average them with equal weights. Use the same unit cap at temperature
 0.75. Relative to E6-Bv2-cap this gained 88 hits and lost 41 on standard
 validation, and gained 94 and lost 28 in the simulation. The two-view
 mean gain was 0.02825, with paired standard error 0.00414 over 2,000
-queries. See `results/e6_v2_mean_vs_e6_bertv2_paired.csv`.
+queries.
 
 E7 compares the first 16 products after that matching pass. It scores three
 seeded permutations of each list, restoring product order after each pass.
@@ -243,32 +242,15 @@ and 0.8075 for the individual orders. The fixed-weight result was more
 sensitive to order. The extra audit also measured the risk of suppressing
 repeated answers. Replacing 1,000 rivals before the second cap with
 alternate views of the same 1,000 products cost TTA five hits and single
-two hits on that subset. See `results/e7_packed_e6_v2_mean_audit_grid.csv`.
+two hits on that subset.
 
 ## Reading the evidence
 
-- `results/validation_summary.csv` pairs standard and simulated results for
-  the principal methods. The local columns use 2,000 queries. The proxy
-  columns include 18,000 extra competitors. Both evaluate the same 2,000
-  labels. A blank cell means that combination was never measured.
-- `results/validation_all.csv` retains the parameter grids and row references,
-  including unsuccessful settings. The records labelled `repeat-stress` test
-  repeated answers on a separate 1,000-query subset. Hyperparameters selected
-  on these splits have development estimates only.
-- `results/training_metrics.csv` reports epoch losses. The periodic values in
-  `results/training_progress.csv` include both stopped attempts and the mean
-  of the last 50 updates. At update 1,000 the cold start had mean loss 2.4860
-  against 1.1045 for the first E5-warm attempt under the same 12-way sampling
-  scheme. That input was interrupted at update 1,600. The next fit restarted
-  from E7 and saved optimizer recovery state every 750 steps.
-- `results/e7_packed_e6_v2_mean_fine_grid.csv` compares the two final
-  configurations. The `_second_grid.csv` and `_second_adaptive_grid.csv`
-  files with the same prefix compare capped matching and belief propagation.
-- `results/e7_e6_v2_mean_cases.md` and `results/e7_1_e6_v2_mean_cases.md`
-  give the exact product IDs, review cues and ranks for three successes
-  and three failures of each final configuration.
-- `results/experiments.csv` includes the checks, failures, reported public
-  scores and paths to the detailed comparisons.
+`results/experiments.csv` logs every experiment with its development metrics,
+including unsuccessful settings, and the public Kaggle score of each submission.
+The development numbers quoted above come from parameter grids and paired
+comparisons that are not part of this final repository. Hyperparameters selected
+on the development splits have development estimates only.
 
 ## Rebuild scores or train
 
@@ -347,57 +329,6 @@ This historical path saves notebook outputs in place and trains the BERT models.
 CUDA machine for notebooks 05–07. The saved scores preserve the original floating-point
 predictions across platforms.
 
-## Historical: running notebooks 05–07 on AWS SageMaker (GPU)
-
-This section documents how the original BERT notebooks 05–07 were run during the project. It is
-not needed to reproduce the final submission.
-
-Tested setup: a SageMaker notebook instance with an NVIDIA L4 (24 GB, `ml.g6.xlarge`) and the
-`conda_pytorch` environment (an A10G `ml.g5.xlarge` works the same way). All code detects the
-device automatically. Approximate run times on the L4: notebook 05 about 1.5 h, 06 about 2 h,
-07 about 1.5 h.
-
-1. **Clone** (in a JupyterLab terminal). The repository is private until the deadline, so use a
-   GitHub token as the password (github.com/settings/tokens, fine-grained, access to this
-   repository only, permission *Contents: read and write*):
-   ```bash
-   cd ~/SageMaker            # persistent folder on notebook instances (Studio: your home folder)
-   git clone https://github.com/jacobjibi/20262R0136DATA30400.git
-   cd 20262R0136DATA30400
-   git config user.name "Jacob Haug"
-   git config user.email "86887686+jacobjibi@users.noreply.github.com"
-   ```
-2. **Data:** upload `catalog.json`, `train_gold.json`, `test_queries.json` and
-   `category_taxonomy.txt` into `data/` with the JupyterLab file browser (upload button).
-3. **Packages** (inside the PyTorch environment; on notebook instances with the `conda_pytorch`
-   kernel: `source activate pytorch` first, see `conda env list`):
-   ```bash
-   pip install -r requirements.txt
-   python -m ipykernel install --user --name bda --display-name "BDA project"
-   ```
-4. **Run the GPU notebooks** in the background with `sagemaker_run.sh`: they run one after the
-   other (07 needs the output of 06), keep running when the browser tab is closed, and the instance
-   is stopped automatically when all of them succeeded (files in `~/SageMaker` are kept;
-   `STOP_INSTANCE=0` keeps it running). If a notebook fails, the instance stays on for debugging.
-   A notebook instance keeps only `~/SageMaker` across stop/start, so the script first reinstalls
-   the requirements and the `bda` kernel when they are missing:
-   ```bash
-   source activate pytorch
-   nohup bash sagemaker_run.sh 05_finetune_biencoder.ipynb 06_biencoder_scaled.ipynb \
-     07_cross_encoder_rerank.ipynb > gpu.log 2>&1 &
-   grep "===" gpu.log        # start / done / FAILED with timestamps
-   ```
-5. **Bring the results back:** commit the executed notebooks and the experiment log, and download
-   the generated files (Kaggle submissions, embeddings, candidate lists) as one zip from the file
-   browser:
-   ```bash
-   git add 0[5-7]_*.ipynb results/experiments.csv
-   git commit -m "Notebooks 05-07: executed on SageMaker" && git push
-   zip -r gpu_outputs.zip submissions artifacts/emb/ft* artifacts/runs/stage1_* artifacts/runs/ce_*
-   ```
-   The trained models (`artifacts/models/*.pt`, 440 MB each) stay on SageMaker; they are too large
-   for GitHub and will be linked from this README (Google Drive) for the final submission.
-
 ## Structure
 
 | Path | Content |
@@ -407,9 +338,14 @@ device automatically. Approximate run times on the L4: notebook 05 about 1.5 h, 
 | `07_cross_encoder_rerank.ipynb` | **GPU:** BERT cross-encoder (reviews and product read together) reranks the stage-1 top-K (E3) |
 | `08_final_pipeline.ipynb` | Offline submission replay, validation metrics and digest checks |
 | `09_train_and_score.ipynb` | Training, pair scoring, nested shortlists and ranking from the base package |
-| `experiments/` | the steps of the final pipeline called by `09_train_and_score.ipynb` (training, scoring, ranking, matching, submission), plus `compact.py` for check 2. One-off development analyses were removed from the final repository; their results remain in `results/` |
+| `experiments/` | the steps of the final pipeline called by `09_train_and_score.ipynb` (training, scoring, ranking, matching, submission), plus `compact.py` for check 2 |
 | `src/` | shared helper code imported by the notebooks (data, metrics, retrievers, submission writer) |
+| `results/replay/` | compact model scores read by `08_final_pipeline.ipynb` (replay) |
+| `results/splits.json` | the fixed 18,000 / 2,000 training/development split |
+| `results/final_artifacts.csv` | expected SHA-256 digests of the submission files |
 | `results/experiments.csv` | every experiment: validation metrics + Kaggle public score |
+| `run.sh`, `requirements.txt` | entry point (replay / score / train / plan) and exact package versions |
+| `data/README.md` | where to put the four competition files |
 | `submissions/<exp>/` | generated Kaggle files (`2026952126_final.csv`) |
 | `artifacts/` | generated caches: split, candidate lists, embeddings, checkpoints |
 | LLM calls | none: the pipeline makes 0 GPT-4o-mini API calls, so there are no prompt/output files |
