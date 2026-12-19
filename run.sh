@@ -30,10 +30,6 @@ case "${1:-replay}" in
 esac
 
 NOTEBOOKS=(
-  01_data_and_validation.ipynb
-  02_lexical_retrieval.ipynb
-  03_training_reviews.ipynb
-  04_dense_zero_shot.ipynb
   05_finetune_biencoder.ipynb   # needs a CUDA GPU (see README: SageMaker)
   06_biencoder_scaled.ipynb     # needs a CUDA GPU
   07_cross_encoder_rerank.ipynb # needs a CUDA GPU, reads the stage-1 candidates of 06

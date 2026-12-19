@@ -3,6 +3,119 @@
 Given five reviews of an unknown product, rank 10 candidates from a 50,000-product catalog
 (metric: Recall@10).
 
+**Final submission: `E7-W60-TTA`, Kaggle public Recall@10 0.89183** (file `2026952126_final.csv`,
+SHA-256 `66b2146ee4e992d9e27d7dceeed2863d38ad242cdc0c03f7eebe1e563ef6e1e3`).
+
+## Quick start for graders: reproduce the final submission
+
+CPU only. No GPU, no downloads, no model files. It takes under a minute after installation.
+
+```bash
+git clone https://github.com/jacobjibi/20262R0136DATA30400.git
+cd 20262R0136DATA30400
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-final.txt
+# copy the four competition files into data/:
+#   catalog.json  train_gold.json  test_queries.json  category_taxonomy.txt
+bash run.sh
+shasum -a 256 submissions/E7-W60-TTA/2026952126_final.csv   # 66b2146e…6ef6e1e3 (Linux: sha256sum)
+```
+
+`bash run.sh` executes `08_final_pipeline.ipynb`. It reruns every step after the neural
+models:
+- cross-query hub correction and unit-capacity matching
+- averaging of the LambdaMART rankers
+- the E7 top-16 blend
+- the second matching
+
+It does this from the stored model scores in `results/replay/runs/`, and writes the final file to
+**`submissions/E7-W60-TTA/2026952126_final.csv`**, which is byte-identical to the Kaggle upload. The
+notebook also:
+- recomputes the development Recall@10 values
+- validates the CSV (19,858 test rows in input order, 10 distinct catalog IDs each)
+- asserts the SHA-256 of every file it writes, so it stops with an error if anything differs
+
+The executed notebook, with all outputs, is saved as `artifacts/08_final_pipeline.ipynb`.
+
+*Tested on 2026-12-19:*
+- fresh clone of this repository
+- Python 3.11.15, `requirements-final.txt`, macOS CPU
+- `bash run.sh` took 45 s and reproduced all seven digests listed under "Reproduce" below
+
+## Google Drive packages and deeper checks
+
+The trained models and full intermediate scores are too large for GitHub (8.3 GB in total).
+
+| Package | Size | Contents |
+|---|---:|---|
+| [`01_base_files.zip`](https://drive.google.com/file/d/16KbQbP0Xr7pKo8PYYla0Ufl-oXwHNVzo/view?usp=sharing) | 1.7 GB | Original BERT models from notebooks 05–07 (bi-encoders C5, C6; cross-encoder), category model D1, original candidate pools and cross-encoder scores, BM25 training cache, BERT embeddings |
+| [`02_finetuned_encoders.zip`](https://drive.google.com/file/d/1t0do9_X4emsVRxj-LxiSmMZPGNrDfhL1/view?usp=sharing) | 4.4 GB | Trained ModernBERT-large models of the final pipeline: C8 bi-encoder, E5-warm pair cross-encoder, E7 listwise reranker; C9 adapters; D2 |
+| [`03_full_scores.zip`](https://drive.google.com/file/d/17ZsfczWAOHWZw1y10Z4KUg7Z0zbSR6AJ/view?usp=sharing) | 2.2 GB | Full intermediate outputs: C8 embeddings of all products and queries, stage-1 candidate pools with all signals, all development and test score arrays, fitted LightGBM models, training logs |
+
+Download from the terminal (Google Drive's "can't scan for viruses" notice is skipped by `confirm=t`):
+
+```bash
+curl -L -o 01_base_files.zip "https://drive.usercontent.google.com/download?id=16KbQbP0Xr7pKo8PYYla0Ufl-oXwHNVzo&export=download&confirm=t"
+curl -L -o 02_finetuned_encoders.zip "https://drive.usercontent.google.com/download?id=1t0do9_X4emsVRxj-LxiSmMZPGNrDfhL1&export=download&confirm=t"
+curl -L -o 03_full_scores.zip "https://drive.usercontent.google.com/download?id=17ZsfczWAOHWZw1y10Z4KUg7Z0zbSR6AJ&export=download&confirm=t"
+shasum -a 256 0*.zip   # compare with the table below (Linux: sha256sum)
+```
+
+SHA-256 of the three archives:
+
+| Archive | SHA-256 |
+|---|---|
+| `01_base_files.zip` | `d9d5c32571c2a59dcb892bf845384aa808a7452475e3f561e10d3126b4d7cfbe` |
+| `02_finetuned_encoders.zip` | `4a258485874ccf198f114ba5cc38102c9c67750c016e315d8330f9c0499efc66` |
+| `03_full_scores.zip` | `6250d2704e67bdaed085e45c90ef452d74a0db1411132944e929be5afe5f2a37` |
+
+Each archive unpacks into `models/`, `runs/` and `emb/`. The checks build on each other:
+
+| Check | What it shows | Needs | Hardware |
+|---|---|---|---|
+| **1. Replay** (quick start above) | the final CSV follows exactly from the stored model scores | repository + data | CPU, < 1 min |
+| **2. Score archive** | the stored replay scores are exact extracts of the full archived model outputs | `01` + `03` | CPU, about 1 min |
+| **3. Rescore** | recompute all model scores and rankers with the trained models | `01` + `02` | CUDA GPU |
+| **4. Retrain** | retrain the large models (C8 and E7 from the public ModernBERT-large release, then C9 and E5-warm), then rescore; the BERT models in `01` are reused | `01` | CUDA GPU |
+
+**Check 2.** Run from the repository root:
+
+```bash
+mkdir -p /tmp/bda_full
+unzip 01_base_files.zip 'runs/*' -d /tmp/bda_full
+unzip 03_full_scores.zip 'runs/*' -d /tmp/bda_full
+export BDA_ARTIFACT_DIR=/tmp/bda_full BDA_RESULTS_DIR="$PWD/results"
+for tag in e6_bertv2 e6_b9 e6_v2_mean e7_1_e6_v2_mean e7_e6_v2_mean; do
+  python -m experiments.compact "$tag"
+done
+unset BDA_ARTIFACT_DIR BDA_RESULTS_DIR
+```
+
+For each of the 24 files in `results/replay/runs/`, `experiments/compact.py` takes the same slice
+of the archived array and asserts that it equals the committed file. It writes nothing when the
+files already exist. Tested on 2026-12-19: all 24 arrays match.
+
+**Checks 3 and 4.** Unzip `01` (and, for `score`, also `02`) into an empty directory, then run:
+
+```bash
+BDA_ARTIFACT_DIR=/path/to/rescore bash run.sh score   # 01 + 02 unpacked here
+BDA_ARTIFACT_DIR=/path/to/retrain bash run.sh train   # only 01 unpacked here
+```
+
+- Both execute `09_train_and_score.ipynb`. At the start it checks that every required input is
+  present; `bash run.sh plan` prints all commands without running them.
+- The first step downloads the public `bert-base-uncased` and `ModernBERT-large` weights from
+  Hugging Face and checks their pinned SHA-256. All later steps run offline.
+- The large models were trained and scored on NVIDIA H100 80 GB and A100 80 GB GPUs; C8 training
+  peaked at 37 GiB of GPU memory. Allow at least 40 GB of temporary disk space in addition to the
+  unpacked packages.
+- GPU arithmetic differs across devices and library builds, so rebuilt scores can differ slightly
+  from the archived ones and a rebuilt CSV need not be byte-identical. Checks 1 and 2 are the
+  exact reproduction.
+- Details are in "Rebuild scores or train" below.
+
+## Results
+
 The best public submission is **E7-W60-TTA, Recall@10 0.89183**. The
 development scores below use the same 2,000 labels, with 18,000 additional
 competitors. The public scores were recorded after the development comparisons.
@@ -120,7 +233,9 @@ The paired standard error of the 0.0010 difference in mean recall is
 0.00235, counting each query once. Compared with E6-W60-mean, TTA gained
 19 net hits on standard validation and two on the simulated view.
 Single gained 27 and lost two respectively. The saved files were chosen
-on development data. Neither has a measured leaderboard score.
+on development data. Both were then submitted to Kaggle on 2026-12-18:
+TTA scored 0.89183 and single 0.89092 on the public leaderboard. TTA is
+the final submission.
 
 Holding the adaptive weight and second temperature fixed, averaging the
 three orders gave a paired mean of 0.8100, compared with 0.8090, 0.8085
@@ -162,11 +277,8 @@ the original BERT models and requires more time, memory and disk. PyTorch on CUD
 with bf16 is recommended. The large models can also run in float32 on CPU. Numerical
 differences across devices, training runs and library builds can change fine rankings.
 
-| Google Drive package | Contents |
-|---|---|
-| **[Base files link pending]** | Original BERT checkpoints, original training pools, D1 and optional cached BERT embeddings |
-| **[Fine-tuned encoders link pending]** | Large PyTorch state dictionaries for rescoring |
-| **[Full scores link pending]** | Full embeddings, development predictions, model features, test scores and fitted LightGBM models |
+The download links and checksums of the three Google Drive packages are in the section
+"Google Drive packages and deeper checks" at the top of this README.
 
 The following paths are relative to the repository. When using a separate
 artifact directory, replace the `artifacts/` prefix with that directory.
@@ -229,12 +341,16 @@ done
 unset BDA_RESULTS_DIR BDA_ARTIFACT_DIR
 ```
 
-Use `bash run.sh originals` in a fresh checkout to rerun the original notebooks 01–07.
+Use `bash run.sh originals` in a fresh checkout to rerun notebooks 05–07, which train the
+three BERT models of the final pipeline (bi-encoders C5 and C6, cross-encoder).
 This historical path saves notebook outputs in place and trains the BERT models. Use a
 CUDA machine for notebooks 05–07. The saved scores preserve the original floating-point
 predictions across platforms.
 
-## Running on AWS SageMaker (GPU notebooks)
+## Historical: running notebooks 05–07 on AWS SageMaker (GPU)
+
+This section documents how the original BERT notebooks 05–07 were run during the project. It is
+not needed to reproduce the final submission.
 
 Tested setup: a SageMaker notebook instance with an NVIDIA L4 (24 GB, `ml.g6.xlarge`) and the
 `conda_pytorch` environment (an A10G `ml.g5.xlarge` works the same way). All code detects the
@@ -286,18 +402,14 @@ device automatically. Approximate run times on the L4: notebook 05 about 1.5 h, 
 
 | Path | Content |
 |---|---|
-| `01_data_and_validation.ipynb` | data checks, text cleaning, stratified 2k validation split |
-| `02_lexical_retrieval.ipynb` | TF-IDF and BM25 retrieval, ablations, k1/b grid (A1–A3) |
-| `03_training_reviews.ipynb` | training reviews as extra product evidence: document expansion, review index, prior (F4, F5) |
-| `04_dense_zero_shot.ipynb` | dense retrieval with pretrained BERT (no fine-tuning): pooling, query construction, BM25 hybrid (B1–B3, E1) |
 | `05_finetune_biencoder.ipynb` | **GPU:** bi-encoder fine-tuned with point-wise / pair-wise / list-wise learning-to-rank losses, BM25 hard negatives, augmentation (C1–C5), hybrid with BM25 |
 | `06_biencoder_scaled.ipynb` | **GPU:** list-wise bi-encoder with larger batch, longer inputs and more epochs (C6), plus a review-to-review task for comparing test reviews with known training reviews (C7); hybrid with BM25; stage-1 candidates for 07 |
 | `07_cross_encoder_rerank.ipynb` | **GPU:** BERT cross-encoder (reviews and product read together) reranks the stage-1 top-K (E3) |
 | `08_final_pipeline.ipynb` | Offline submission replay, validation metrics and digest checks |
 | `09_train_and_score.ipynb` | Training, pair scoring, nested shortlists and ranking from the base package |
-| `experiments/` | Standalone training, scoring, evaluation and reproducibility checks |
+| `experiments/` | the steps of the final pipeline called by `09_train_and_score.ipynb` (training, scoring, ranking, matching, submission), plus `compact.py` for check 2. One-off development analyses were removed from the final repository; their results remain in `results/` |
 | `src/` | shared helper code imported by the notebooks (data, metrics, retrievers, submission writer) |
 | `results/experiments.csv` | every experiment: validation metrics + Kaggle public score |
 | `submissions/<exp>/` | generated Kaggle files (`2026952126_final.csv`) |
 | `artifacts/` | generated caches: split, candidate lists, embeddings, checkpoints |
-| `llm/` | prompts and outputs of all GPT-4o-mini calls (if any) |
+| LLM calls | none: the pipeline makes 0 GPT-4o-mini API calls, so there are no prompt/output files |
